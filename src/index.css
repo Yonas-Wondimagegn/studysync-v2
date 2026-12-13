@@ -35,3 +35,4 @@ input[type='checkbox'] { min-height: 0; width: 20px; height: 20px; accent-color:
 form { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0; }
 form input { flex: 1; min-width: 160px; }
 input[type='number'] { flex: 0; min-width: 80px; }
+main > form { flex-direction: column; max-width: 340px; }
