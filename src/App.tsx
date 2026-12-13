@@ -1,3 +1,4 @@
+import Courses from './Courses'
 import { useEffect, useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
 import { supabase } from './lib/supabase'
@@ -36,6 +37,7 @@ export default function App() {
       <main>
         <h1>StudySync</h1>
         <p>Signed in as {session.user.email}</p>
+        <Courses />
         <button onClick={() => supabase.auth.signOut()}>Sign out</button>
       </main>
     )
