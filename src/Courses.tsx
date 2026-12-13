@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { supabase } from './lib/supabase'
 
 type Chapter = { id: string; title: string; done: boolean; position: number }
@@ -16,6 +16,7 @@ export default function Courses() {
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [confirmId, setConfirmId] = useState('')
   const [error, setError] = useState('')
+  const [openId, setOpenId] = useState('')
 
   async function load() {
     const { data, error } = await supabase
@@ -72,12 +73,89 @@ export default function Courses() {
       )
     : 0
 
+  const hour = new Date().getHours()
+  const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
+
   return (
     <section>
-      <h2>
-        Overall {overall}% · {totalCredits} credit hours
-      </h2>
+      <h2>{greeting}</h2>
+      <div className="overall">
+        <div
+          className="ring"
+          style={{ background: `conic-gradient(var(--accent) ${overall}%, var(--track) 0)` }}
+        >
+          <span>{overall}%</span>
+        </div>
+        <p>Overall progress across {totalCredits} credit hours</p>
+      </div>
       <p role="alert">{error}</p>
+
+      <div className="grid">
+        {courses.map((course) => {
+          const open = openId === course.id
+          return (
+            <Fragment key={course.id}>
+              <button
+                className={open ? 'tile open' : 'tile'}
+                aria-expanded={open}
+                onClick={() => {
+                  setOpenId(open ? '' : course.id)
+                  setConfirmId('')
+                }}
+              >
+                <strong>{course.name}</strong>
+                <span className="pct">{percent(course.chapters)}%</span>
+                <progress max={100} value={percent(course.chapters)} />
+                <small>{course.credit_hours} credit hours</small>
+              </button>
+
+              {open && (
+                <div className="panel">
+                  <h3>{course.name}</h3>
+                  {!course.chapters.length && <p>No chapters yet. Add your first below.</p>}
+                  {course.chapters.map((chapter) => (
+                    <label key={chapter.id}>
+                      <input
+                        type="checkbox"
+                        checked={chapter.done}
+                        onChange={() =>
+                          run(
+                            supabase
+                              .from('chapters')
+                              .update({ done: !chapter.done })
+                              .eq('id', chapter.id),
+                          )
+                        }
+                      />
+                      {chapter.title}
+                    </label>
+                  ))}
+                  <textarea
+                    rows={3}
+                    placeholder="New chapters, one per line"
+                    aria-label={`New chapters for ${course.name}`}
+                    value={drafts[course.id] ?? ''}
+                    onChange={(e) =>
+                      setDrafts((d) => ({ ...d, [course.id]: e.target.value }))
+                    }
+                  />
+                  <button onClick={() => addChapters(course)}>Add chapters</button>
+                  <button
+                    className="quiet"
+                    onClick={() =>
+                      confirmId === course.id
+                        ? run(supabase.from('courses').delete().eq('id', course.id))
+                        : setConfirmId(course.id)
+                    }
+                  >
+                    {confirmId === course.id ? 'Click again to delete' : 'Delete course'}
+                  </button>
+                </div>
+              )}
+            </Fragment>
+          )
+        })}
+      </div>
 
       <form
         onSubmit={(e) => {
@@ -102,51 +180,6 @@ export default function Courses() {
         />
         <button type="submit">Add course</button>
       </form>
-
-      {courses.map((course) => (
-        <details key={course.id}>
-          <summary>
-            {course.name} ({course.credit_hours} cr) {percent(course.chapters)}%{' '}
-            <progress max={100} value={percent(course.chapters)} />
-          </summary>
-
-          {course.chapters.map((chapter) => (
-            <label key={chapter.id} style={{ display: 'block' }}>
-              <input
-                type="checkbox"
-                checked={chapter.done}
-                onChange={() =>
-                  run(
-                    supabase
-                      .from('chapters')
-                      .update({ done: !chapter.done })
-                      .eq('id', chapter.id),
-                  )
-                }
-              />{' '}
-              {chapter.title}
-            </label>
-          ))}
-
-          <textarea
-            rows={3}
-            placeholder="New chapters, one per line"
-            aria-label={`New chapters for ${course.name}`}
-            value={drafts[course.id] ?? ''}
-            onChange={(e) => setDrafts((d) => ({ ...d, [course.id]: e.target.value }))}
-          />
-          <button onClick={() => addChapters(course)}>Add chapters</button>
-          <button
-            onClick={() =>
-              confirmId === course.id
-                ? run(supabase.from('courses').delete().eq('id', course.id))
-                : setConfirmId(course.id)
-            }
-          >
-            {confirmId === course.id ? 'Click again to delete' : 'Delete course'}
-          </button>
-        </details>
-      ))}
     </section>
   )
 }
