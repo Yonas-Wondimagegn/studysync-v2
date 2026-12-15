@@ -24,7 +24,7 @@ type Course = {
   canDelete: boolean
   exam_date: string | null
 }
-type Group = { id: string; name: string; role: 'admin' | 'member' }
+type Group = { id: string; name: string; role: 'admin' | 'member'; courseCount: number; isOwner: boolean }
 type ArchivedItem = { id: string; courseId: string; name: string; courseName: string; kind: 'course' | 'chapter' }
 
 const percent = (chapters: Chapter[]) =>
@@ -94,21 +94,28 @@ export default function Courses() {
   const [noteChapter, setNoteChapter] = useState('')
   const [streak, setStreak] = useState(0)
   const [examDrafts, setExamDrafts] = useState<Record<string, string>>({})
+  const selectedGroup = groups.find((group) => group.id === groupId)
 
-  const load = useCallback(async (showLoading = false) => {
+  const load = useCallback(async (showLoading = false, preferredGroupId = groupId) => {
     if (showLoading) setLoading(true)
     setError('')
     try {
       const { data: memberships, error: memberError } = await supabase
         .from('group_members')
-        .select('group_id, role, study_groups(id,name)')
+        .select('group_id, user_id, role, study_groups(id,name,owner_id,catalog_courses(id,archived_at))')
         .order('joined_at')
       if (memberError) throw memberError
       const memberGroups: Group[] = (memberships ?? []).flatMap((row: any) =>
-        row.study_groups ? [{ id: row.study_groups.id, name: row.study_groups.name, role: row.role }] : [],
+        row.study_groups ? [{
+          id: row.study_groups.id,
+          name: row.study_groups.name,
+          role: row.role,
+          isOwner: row.user_id === row.study_groups.owner_id,
+          courseCount: (row.study_groups.catalog_courses ?? []).filter((course: any) => !course.archived_at).length,
+        }] : [],
       )
       setGroups(memberGroups)
-      const selected = memberGroups.find((group) => group.id === groupId) ?? memberGroups[0]
+      const selected = memberGroups.find((group) => group.id === preferredGroupId) ?? memberGroups[0]
       if (!selected) {
         setCourses([])
         setArchived([])
@@ -210,11 +217,17 @@ export default function Courses() {
     setError('')
     try {
       const { data, error: rpcError } = await supabase.rpc('create_study_group', { p_name: groupName.trim() })
-      if (rpcError) throw rpcError
+      if (rpcError) {
+        if (rpcError.code === '23505') throw new Error('You already have a semester with that name. Try adding the term, such as “Year 3, Semester 2”.')
+        throw rpcError
+      }
+      const newGroupId = data as string
       setGroupName('')
-      setGroupId(data as string)
-      setStatus('Semester created. Set a custom join code below to invite classmates.')
-      await load()
+      setGroupId(newGroupId)
+      setOpenCourse('')
+      setNoteChapter('')
+      await load(false, newGroupId)
+      setStatus('New semester created. Your existing semesters are still available in the semester selector.')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not create semester.')
     } finally {
@@ -379,6 +392,30 @@ export default function Courses() {
     await load()
   }
 
+  async function deleteEmptySemester() {
+    if (!selectedGroup?.isOwner) return
+    const confirmed = window.confirm(
+      `Permanently delete “${selectedGroup.name}”? This removes its course catalog, invite code, and exam dates. It is allowed only when no classmates have joined and no progress or notes exist.`,
+    )
+    if (!confirmed) return
+    setBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      const { error: deleteError } = await supabase.rpc('delete_empty_study_group', { p_group_id: selectedGroup.id })
+      if (deleteError) throw deleteError
+      setGroupId('')
+      setOpenCourse('')
+      setNoteChapter('')
+      await load(false, '')
+      setStatus(`${selectedGroup.name} was deleted. Your other semesters are still available.`)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'This semester could not be deleted.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const totalCredits = courses.reduce((sum, course) => sum + course.credit_hours, 0)
   const overall = totalCredits
     ? Math.round(courses.reduce((sum, course) => sum + percent(course.chapters) * course.credit_hours, 0) / totalCredits)
@@ -408,11 +445,26 @@ export default function Courses() {
     <section aria-labelledby="greeting">
       <h2 id="greeting">Your semester</h2>
       {groups.length > 1 && (
-        <label className="group-select" htmlFor="semester-select">Semester
+        <label className="group-select" htmlFor="semester-select">Current semester
           <select id="semester-select" value={groupId} onChange={(event) => setGroupId(event.target.value)}>
-            {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+            {groups.map((group) => <option key={group.id} value={group.id}>
+              {group.name} · {group.courseCount} course{group.courseCount === 1 ? '' : 's'} · {group.role === 'admin' ? 'Admin' : 'Member'}
+            </option>)}
           </select>
         </label>
+      )}
+      {groups.length > 0 && (
+        <details className="new-semester">
+          <summary>Create another semester</summary>
+          <div>
+            <p className="muted">Your current semesters and their progress stay saved. You can switch between them at any time.</p>
+            <form onSubmit={createGroup}>
+              <label htmlFor="new-group-name">New semester name</label>
+              <input id="new-group-name" value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="e.g. Year 3, Semester 2" required />
+              <button type="submit" disabled={busy || !groupName.trim()}>Create semester</button>
+            </form>
+          </div>
+        </details>
       )}
       {groups.length > 0 && (
         <div className="overall">
@@ -474,6 +526,15 @@ export default function Courses() {
                     </ul>
                   )}
                 </section>
+                {selectedGroup?.isOwner && (
+                  <section className="delete-semester" aria-labelledby="delete-semester-heading">
+                    <h3 id="delete-semester-heading">Delete this semester</h3>
+                    <p>For accidental semesters only. This removes the catalog, invite code, and exam dates. It is available only while you are the only member and there is no progress or notes.</p>
+                    <button type="button" className="danger" disabled={busy} onClick={() => void deleteEmptySemester()}>
+                      Delete empty semester
+                    </button>
+                  </section>
+                )}
               </div>
             </details>
           )}

@@ -10,7 +10,8 @@ StudySync is a shared semester course catalog with private study tracking. Class
 4. In Supabase → SQL Editor, run [`supabase/migrations/20261216_shared_semester_catalog.sql`](supabase/migrations/20261216_shared_semester_catalog.sql) once. It creates the shared catalog and private progress/notes tables, then migrates existing courses into private owner groups while preserving their chapter IDs and completion state.
 5. To enable custom class codes, safe deletion of unused courses, and daily streaks, run [`supabase/migrations/20261216_admin_study_flow.sql`](supabase/migrations/20261216_admin_study_flow.sql) after the shared catalog migration.
 6. To enable private exam dates and chapter-per-day plans, run [`supabase/migrations/20261216_course_exam_plans.sql`](supabase/migrations/20261216_course_exam_plans.sql) after the admin study flow migration.
-7. Create `.env.local` beside `package.json` with your Supabase project URL and **publishable** key:
+7. To enable safe deletion of accidental, unused semesters, run [`supabase/migrations/20261216_delete_empty_semester.sql`](supabase/migrations/20261216_delete_empty_semester.sql).
+8. Create `.env.local` beside `package.json` with your Supabase project URL and **publishable** key:
 
    ```text
    VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
@@ -19,11 +20,13 @@ StudySync is a shared semester course catalog with private study tracking. Class
 
    Never put a Supabase secret or `service_role` key in the browser app or GitHub. `.env.local` is ignored by Git.
 
-8. Run `npm run dev` and open the local URL Vite prints. A new user can enter a class invite code or create a semester. The first existing account gets a private migrated semester; the admin can set a memorable code in Admin tools.
+9. Run `npm run dev` and open the local URL Vite prints. A new user can enter a class invite code or create a semester. The first existing account gets a private migrated semester; the admin can set a memorable code in Admin tools.
 
 ## Sharing and privacy
 
 - Share the semester invite code with classmates. Joining only adds a membership link; it does not copy course data or progress.
+- You can create multiple semesters and switch between them from the semester selector. Each semester has its own shared catalog and invite code; your progress, exam dates, and notes stay tied to your account.
+- The semester owner can permanently delete an accidental semester only when no classmates have joined and there is no student progress or notes. Deleting also removes that semester's course catalog, invite code, and exam dates.
 - Catalog admins can add and edit courses and chapters, set Drive folder URLs, and restore archived items. A course can be permanently deleted only while it has no progress or notes; otherwise archive it to keep student work safe.
 - Students can open resource links and mark chapters complete. Progress rows are created only when a student marks a chapter, so a new member starts at 0%.
 - The home view recommends the next unfinished chapter from the least-complete course. Completing a chapter records a private study day for the streak.

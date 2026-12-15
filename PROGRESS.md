@@ -16,15 +16,18 @@
 - Added a Study next recommendation, personal daily streak recording, and mobile/accessibility improvements
 - Added and applied `supabase/migrations/20261216_admin_study_flow.sql` for custom invite codes, guarded course deletion, and private study days
 - Added per-student exam dates and chapter-per-day plans, with countdowns shown on each course and an optional migration at `supabase/migrations/20261216_course_exam_plans.sql`
+- User confirmed the exam countdown and daily chapter plan work on the live site
+- On `codex/multi-semester`, added a create-another-semester form and clearer semester selector labels with course counts and role
+- Added owner-only deletion for a semester only when it has no other members, progress, or notes; added `supabase/migrations/20261216_delete_empty_semester.sql`
 - User reviewed the local preview and confirmed the update works
 - `npm run build`, `npm run lint`, and `git diff --check` pass
 
 ## Next
-- Apply `supabase/migrations/20261216_course_exam_plans.sql` in Supabase, then preview the exam countdown and daily targets locally
-- Push and publish after the user approves the preview
+- Apply `supabase/migrations/20261216_delete_empty_semester.sql` in Supabase, then review create/switch/delete-empty-semester locally
+- Push and publish the multi-semester change after the user approves the preview
 
 ## Later
 - Study next card, exam countdown, quick-log/streak, class progress view, and offline support
 
 ## Last session
-- 2026-12-16: added per-course exam countdowns and private daily chapter targets on `codex/exam-planning`
+- 2026-12-16: added multi-semester creation, a clearer selector, and guarded empty-semester deletion on `codex/multi-semester`
