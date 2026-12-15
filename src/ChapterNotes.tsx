@@ -33,6 +33,15 @@ export default function ChapterNotes({ chapterId, onChange }: Props) {
 
   async function save(event: FormEvent) {
     event.preventDefault(); if (!body.trim() && !link.trim() && !image) return
+    if (link.trim()) {
+      try {
+        const parsedLink = new URL(link.trim())
+        if (!['http:', 'https:'].includes(parsedLink.protocol)) throw new Error('Use a web link that starts with https:// or http://.')
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : 'Enter a valid web link.')
+        return
+      }
+    }
     if (image && (!['image/png', 'image/jpeg', 'image/webp'].includes(image.type) || image.size > 5 * 1024 * 1024)) { setError('Choose a PNG, JPEG, or WebP image smaller than 5 MB.'); return }
     setBusy(true); setError('')
     try {

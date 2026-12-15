@@ -75,23 +75,26 @@ export default function App() {
     <main>
       <h1>StudySync</h1>
       <form
+        className="auth-form"
         onSubmit={(e) => {
           e.preventDefault()
           submit('signIn')
         }}
       >
+        <label htmlFor="auth-email">Email</label>
         <input
+          id="auth-email"
           type="email"
-          placeholder="Email"
-          aria-label="Email"
+          autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           required
         />
+        <label htmlFor="auth-password">Password</label>
         <input
+          id="auth-password"
           type="password"
-          placeholder="Password (6+ characters)"
-          aria-label="Password"
+          autoComplete="current-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           minLength={6}
@@ -102,7 +105,7 @@ export default function App() {
           Create account
         </button>
       </form>
-      <p role="status" aria-live="polite">{message}</p>
+      <p className="feedback" role="status" aria-live="polite">{message}</p>
     </main>
   )
 }

@@ -1,18 +1,58 @@
-import { Fragment, useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import ChapterNotes from './ChapterNotes'
 import { supabase } from './lib/supabase'
 
-type Chapter = { id: string; title: string; position: number; resource_url: string | null; done: boolean; notes: number }
-type Course = { id: string; name: string; credit_hours: number; position: number; resource_url: string | null; chapters: Chapter[] }
-type Group = { id: string; name: string }
-const percent = (chapters: Chapter[]) => chapters.length ? Math.round(chapters.filter((c) => c.done).length / chapters.length * 100) : 0
+type Chapter = {
+  id: string
+  title: string
+  position: number
+  resource_url: string | null
+  archived_at: string | null
+  done: boolean
+  hasProgress: boolean
+  notes: number
+}
+type Course = {
+  id: string
+  name: string
+  credit_hours: number
+  position: number
+  resource_url: string | null
+  archived_at: string | null
+  chapters: Chapter[]
+  canDelete: boolean
+}
+type Group = { id: string; name: string; role: 'admin' | 'member' }
+type ArchivedItem = { id: string; courseId: string; name: string; courseName: string; kind: 'course' | 'chapter' }
+
+const percent = (chapters: Chapter[]) =>
+  chapters.length ? Math.round(chapters.filter((chapter) => chapter.done).length / chapters.length * 100) : 0
+
+function localDate() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+function streakLength(days: string[]) {
+  const completedDays = new Set(days)
+  const today = new Date(`${localDate()}T00:00:00Z`)
+  if (!completedDays.has(localDate())) today.setUTCDate(today.getUTCDate() - 1)
+  let streak = 0
+  while (completedDays.has(today.toISOString().slice(0, 10))) {
+    streak += 1
+    today.setUTCDate(today.getUTCDate() - 1)
+  }
+  return streak
+}
 
 export default function Courses() {
   const [groups, setGroups] = useState<Group[]>([])
   const [groupId, setGroupId] = useState('')
   const [courses, setCourses] = useState<Course[]>([])
+  const [archived, setArchived] = useState<ArchivedItem[]>([])
   const [invite, setInvite] = useState('')
+  const [inviteDraft, setInviteDraft] = useState('')
   const [admin, setAdmin] = useState(false)
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -23,103 +63,470 @@ export default function Courses() {
   const [courseName, setCourseName] = useState('')
   const [credits, setCredits] = useState(3)
   const [chapterDrafts, setChapterDrafts] = useState<Record<string, string>>({})
-  const [open, setOpen] = useState('')
+  const [openCourse, setOpenCourse] = useState('')
   const [editingChapter, setEditingChapter] = useState('')
   const [chapterTitle, setChapterTitle] = useState('')
+  const [chapterResource, setChapterResource] = useState('')
   const [noteChapter, setNoteChapter] = useState('')
+  const [streak, setStreak] = useState(0)
 
-  const load = useCallback(async (show = false) => {
-    if (show) setLoading(true)
+  const load = useCallback(async (showLoading = false) => {
+    if (showLoading) setLoading(true)
     setError('')
     try {
-      const { data: memberships, error: memberError } = await supabase.from('group_members').select('group_id, role, study_groups(id,name)').order('joined_at')
+      const { data: memberships, error: memberError } = await supabase
+        .from('group_members')
+        .select('group_id, role, study_groups(id,name)')
+        .order('joined_at')
       if (memberError) throw memberError
-      const memberGroups = (memberships ?? []).flatMap((m: any) => m.study_groups ? [{ id: m.study_groups.id, name: m.study_groups.name, role: m.role }] : [])
+      const memberGroups: Group[] = (memberships ?? []).flatMap((row: any) =>
+        row.study_groups ? [{ id: row.study_groups.id, name: row.study_groups.name, role: row.role }] : [],
+      )
       setGroups(memberGroups)
-      const selected = memberGroups.find((g) => g.id === groupId) ?? memberGroups[0]
-      if (!selected) { setCourses([]); setGroupId(''); setLoading(false); return }
+      const selected = memberGroups.find((group) => group.id === groupId) ?? memberGroups[0]
+      if (!selected) {
+        setCourses([])
+        setArchived([])
+        setGroupId('')
+        setInvite('')
+        setAdmin(false)
+        setStreak(0)
+        return
+      }
       setGroupId(selected.id)
       setAdmin(selected.role === 'admin')
-      const { data: inviteRows, error: inviteError } = await supabase.from('group_invites').select('code').eq('group_id', selected.id).is('revoked_at', null).limit(1)
+
+      const [{ data: inviteRows, error: inviteError }, { data: courseRows, error: courseError }, { data: dayRows, error: daysError }] = await Promise.all([
+        supabase.from('group_invites').select('code').eq('group_id', selected.id).is('revoked_at', null).limit(1),
+        supabase.from('catalog_courses').select('id,name,credit_hours,position,resource_url,archived_at,catalog_chapters(id,title,position,resource_url,archived_at)').eq('group_id', selected.id).order('position').order('position', { referencedTable: 'catalog_chapters' }),
+        supabase.from('study_days').select('study_date').order('study_date', { ascending: false }).limit(400),
+      ])
       if (inviteError && selected.role === 'admin') throw inviteError
-      setInvite(inviteRows?.[0]?.code ?? '')
-      const { data: courseRows, error: courseError } = await supabase.from('catalog_courses').select('id,name,credit_hours,position,resource_url,catalog_chapters(id,title,position,resource_url)').eq('group_id', selected.id).is('archived_at', null).order('position').order('position', { referencedTable: 'catalog_chapters' })
       if (courseError) throw courseError
-      const chapters = (courseRows ?? []).flatMap((c: any) => c.catalog_chapters ?? [])
-      const chapterIds = chapters.map((c: any) => c.id)
-      const [{ data: progress, error: progressError }, { data: notes, error: notesError }] = await Promise.all([
+      if (daysError) throw daysError
+      const allChapters = (courseRows ?? []).flatMap((course: any) => course.catalog_chapters ?? [])
+      const chapterIds = allChapters.map((chapter: any) => chapter.id)
+      const [{ data: progressRows, error: progressError }, { data: noteRows, error: notesError }] = await Promise.all([
         chapterIds.length ? supabase.from('chapter_progress').select('chapter_id,done').in('chapter_id', chapterIds) : Promise.resolve({ data: [], error: null }),
         chapterIds.length ? supabase.from('chapter_notes').select('chapter_id').in('chapter_id', chapterIds) : Promise.resolve({ data: [], error: null }),
       ])
       if (progressError) throw progressError
       if (notesError) throw notesError
-      const doneIds = new Set((progress ?? []).filter((r: any) => r.done).map((r: any) => r.chapter_id))
+
+      const progressByChapter = new Map<string, { done: boolean; exists: boolean }>()
+      for (const row of progressRows ?? []) progressByChapter.set((row as any).chapter_id, { done: Boolean((row as any).done), exists: true })
       const noteCounts = new Map<string, number>()
-      for (const note of notes ?? []) noteCounts.set((note as any).chapter_id, (noteCounts.get((note as any).chapter_id) ?? 0) + 1)
-      setCourses((courseRows ?? []).map((c: any) => ({ ...c, chapters: (c.catalog_chapters ?? []).map((ch: any) => ({ ...ch, done: doneIds.has(ch.id), notes: noteCounts.get(ch.id) ?? 0 })) })))
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not load the shared catalog.') }
-    finally { setLoading(false) }
+      for (const row of noteRows ?? []) noteCounts.set((row as any).chapter_id, (noteCounts.get((row as any).chapter_id) ?? 0) + 1)
+
+      const deleted: ArchivedItem[] = []
+      const activeCourses: Course[] = (courseRows ?? []).flatMap((raw: any) => {
+        const rawChapters = raw.catalog_chapters ?? []
+        if (raw.archived_at) {
+          deleted.push({ id: raw.id, courseId: raw.id, name: raw.name, courseName: raw.name, kind: 'course' })
+          return []
+        }
+        const chapters: Chapter[] = rawChapters.map((chapter: any) => {
+          if (chapter.archived_at) deleted.push({ id: chapter.id, courseId: raw.id, name: chapter.title, courseName: raw.name, kind: 'chapter' })
+          const progress = progressByChapter.get(chapter.id)
+          return {
+            ...chapter,
+            done: progress?.done ?? false,
+            hasProgress: progress?.exists ?? false,
+            notes: noteCounts.get(chapter.id) ?? 0,
+          }
+        }).filter((chapter: Chapter) => !chapter.archived_at)
+        const canDelete = rawChapters.every((chapter: any) =>
+          !progressByChapter.has(chapter.id) && !noteCounts.has(chapter.id),
+        )
+        return [{ ...raw, chapters, canDelete }]
+      })
+      setInvite(inviteRows?.[0]?.code ?? '')
+      setInviteDraft(inviteRows?.[0]?.code ?? '')
+      setCourses(activeCourses)
+      setArchived(deleted)
+      setStreak(streakLength((dayRows ?? []).map((row: any) => row.study_date)))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not load this semester. Check the latest Supabase migration and try again.')
+    } finally {
+      setLoading(false)
+    }
   }, [groupId])
 
   useEffect(() => { void Promise.resolve().then(() => load()) }, [load])
 
   async function change(action: () => PromiseLike<{ error: { message: string } | null }>, message: string) {
-    setBusy(true); setError(''); setStatus('')
-    try { const result = await action(); if (result.error) throw result.error; setStatus(message); await load() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not save that change.') }
-    finally { setBusy(false) }
+    setBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      const result = await action()
+      if (result.error) throw result.error
+      setStatus(message)
+      await load()
+      return true
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save that change.')
+      return false
+    } finally {
+      setBusy(false)
+    }
   }
 
-  async function createGroup(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError('')
+  async function createGroup(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
     try {
       const { data, error: rpcError } = await supabase.rpc('create_study_group', { p_name: groupName.trim() })
       if (rpcError) throw rpcError
-      setGroupName(''); setGroupId(data as string); setStatus('Semester created. Share the invite code with classmates.'); await load()
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Could not create semester.') }
-    finally { setBusy(false) }
+      setGroupName('')
+      setGroupId(data as string)
+      setStatus('Semester created. Set a custom join code below to invite classmates.')
+      await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not create semester.')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  async function joinGroup(e: FormEvent) {
-    e.preventDefault(); setBusy(true); setError('')
-    try { const { data, error: rpcError } = await supabase.rpc('join_study_group_by_code', { p_code: joinCode.trim() }); if (rpcError) throw rpcError; setJoinCode(''); setGroupId(data as string); setStatus('You joined the semester. Your progress starts at 0%.'); await load() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'That invite code could not be used.') }
-    finally { setBusy(false) }
+  async function joinGroup(event: FormEvent) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const { data, error: rpcError } = await supabase.rpc('join_study_group_by_code', { p_code: joinCode.trim() })
+      if (rpcError) throw rpcError
+      setJoinCode('')
+      setGroupId(data as string)
+      setStatus('You joined the semester. Your progress starts at 0%.')
+      await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'That invite code could not be used.')
+    } finally {
+      setBusy(false)
+    }
   }
 
-  async function addCourse(e: FormEvent) {
-    e.preventDefault(); if (!groupId || !courseName.trim()) return
-    const result = await supabase.from('catalog_courses').insert({ group_id: groupId, name: courseName.trim(), credit_hours: credits, position: courses.length }).select('id').single()
-    if (result.error) { setError(result.error.message); return }
-    setCourseName(''); setStatus('Course added to the shared catalog.'); await load()
+  async function addCourse(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!groupId || !courseName.trim()) return
+    setBusy(true)
+    const { error: insertError } = await supabase.from('catalog_courses').insert({
+      group_id: groupId,
+      name: courseName.trim(),
+      credit_hours: credits,
+      position: courses.length,
+    })
+    setBusy(false)
+    if (insertError) { setError(insertError.message); return }
+    setCourseName('')
+    setStatus('Course added to the shared catalog.')
+    await load()
   }
 
-  const totalCredits = courses.reduce((sum, c) => sum + c.credit_hours, 0)
-  const overall = totalCredits ? Math.round(courses.reduce((sum, c) => sum + percent(c.chapters) * c.credit_hours, 0) / totalCredits) : 0
+  async function markChapter(chapter: Chapter) {
+    setBusy(true)
+    setError('')
+    setStatus('')
+    try {
+      const nextDone = !chapter.done
+      const { error: saveError } = await supabase.from('chapter_progress').upsert(
+        { chapter_id: chapter.id, done: nextDone },
+        { onConflict: 'user_id,chapter_id' },
+      )
+      if (saveError) throw saveError
+      if (nextDone) {
+        const { error: dayError } = await supabase.from('study_days').upsert(
+          { study_date: localDate() },
+          { onConflict: 'user_id,study_date', ignoreDuplicates: true },
+        )
+        if (dayError) throw dayError
+      }
+      setStatus(`${chapter.title} marked ${nextDone ? 'complete' : 'incomplete'}.`)
+      await load()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not save study progress.')
+    } finally {
+      setBusy(false)
+    }
+  }
 
-  if (loading) return <p role="status">Loading your semester…</p>
-  return <section aria-labelledby="greeting">
-    <h2 id="greeting">Your semester</h2>
-    {groups.length > 1 && <label className="group-select">Semester <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>{groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}</select></label>}
-    {groups.length > 0 && <div className="overall"><div className="ring" role="img" aria-label={`Overall progress: ${overall}%`} style={{ background: `conic-gradient(var(--accent) ${overall}%, var(--track) 0)` }}><span>{overall}%</span></div><p>Overall progress across {totalCredits} credit hours</p></div>}
-    <p className="feedback error" role="alert">{error}</p><p className="feedback success" role="status" aria-live="polite">{status}</p>
-    {!groups.length ? <div className="onboarding"><h3>Join your classmates</h3><p>Enter the class invite code to see the shared courses. Your progress and notes stay private.</p><form onSubmit={joinGroup}><label htmlFor="join-code">Invite code</label><input id="join-code" value={joinCode} onChange={(e) => setJoinCode(e.target.value)} required /><button disabled={busy}>Join semester</button></form><p>Or start a semester catalog and invite your friends:</p><form onSubmit={createGroup}><label htmlFor="group-name">Semester name</label><input id="group-name" value={groupName} onChange={(e) => setGroupName(e.target.value)} placeholder="e.g. Year 3, Semester 1" required /><button disabled={busy}>Create semester</button></form></div> : <>
-      {admin && invite && <aside className="invite-box"><span>Class invite code</span><code>{invite}</code><button type="button" onClick={() => { void navigator.clipboard.writeText(invite); setStatus('Invite code copied.') }}>Copy code</button><small>Anyone with this code can join this semester.</small></aside>}
-      {!courses.length ? <div className="empty-state"><h3>No courses yet</h3><p>Add the shared course outlines for this semester.</p></div> : <div className="grid">{courses.map((course) => {
-        const isOpen = open === course.id; const coursePercent = percent(course.chapters)
-        return <Fragment key={course.id}><button type="button" className={isOpen ? 'tile open' : 'tile'} aria-expanded={isOpen} onClick={() => setOpen(isOpen ? '' : course.id)}><strong>{course.name}</strong><span className="pct">{coursePercent}%</span><progress max={100} value={coursePercent} aria-label={`${course.name} completion`} /><small>{course.credit_hours} credit hours</small></button>
-          {isOpen && <div className="panel"><h3>{course.name}</h3>{course.resource_url && <a className="resource-link" href={course.resource_url} target="_blank" rel="noreferrer">Course resources ↗</a>}
-          <ul className="chapter-list">{course.chapters.map((chapter) => <li key={chapter.id}>
-            {editingChapter === chapter.id ? <form className="chapter-edit" onSubmit={async (e) => { e.preventDefault(); await change(() => supabase.from('catalog_chapters').update({ title: chapterTitle }).eq('id', chapter.id), 'Chapter title updated for everyone.'); setEditingChapter('') }}><input aria-label="Chapter title" value={chapterTitle} onChange={(e) => setChapterTitle(e.target.value)} required /><button disabled={busy}>Save</button><button type="button" className="quiet" onClick={() => setEditingChapter('')}>Cancel</button></form> : <>
-              <label className="chapter-check"><input type="checkbox" checked={chapter.done} disabled={busy} onChange={() => void change(() => supabase.from('chapter_progress').upsert({ chapter_id: chapter.id, done: !chapter.done }, { onConflict: 'user_id,chapter_id' }), `${chapter.title} marked ${chapter.done ? 'incomplete' : 'complete'}.`)} /><span>{chapter.title}</span></label>
-              <div className="chapter-actions">{chapter.resource_url && <a className="quiet resource-link" href={chapter.resource_url} target="_blank" rel="noreferrer">Resource ↗</a>}<button className="quiet" type="button" onClick={() => setNoteChapter(noteChapter === chapter.id ? '' : chapter.id)}>Note{chapter.notes > 0 ? ` · ${chapter.notes}` : ''}</button>{admin && <><button className="quiet" type="button" onClick={() => { setEditingChapter(chapter.id); setChapterTitle(chapter.title) }}>Rename</button><button className="quiet" type="button" onClick={() => { const url = window.prompt('Drive folder link for this chapter:', chapter.resource_url ?? ''); if (url !== null) void change(() => supabase.from('catalog_chapters').update({ resource_url: url.trim() || null }).eq('id', chapter.id), 'Chapter resource saved.') }}>Link</button><button className="quiet" type="button" onClick={() => { if (window.confirm(`Archive “${chapter.title}” from the shared catalog?`)) void change(() => supabase.from('catalog_chapters').update({ archived_at: new Date().toISOString() }).eq('id', chapter.id), 'Chapter archived for everyone.') }}>Archive</button></>}</div>
-              {noteChapter === chapter.id && <ChapterNotes chapterId={chapter.id} onChange={() => void load()} />}
-            </>}
-          </li>)}</ul>
-          {admin && <><label htmlFor={`chapters-${course.id}`}>Add chapters, one per line</label><textarea id={`chapters-${course.id}`} rows={3} value={chapterDrafts[course.id] ?? ''} onChange={(e) => setChapterDrafts((old) => ({ ...old, [course.id]: e.target.value }))} /><button type="button" disabled={busy || !chapterDrafts[course.id]?.trim()} onClick={async () => { const titles = (chapterDrafts[course.id] ?? '').split('\n').map((s) => s.trim()).filter(Boolean); const start = course.chapters.length ? Math.max(...course.chapters.map((c) => c.position)) + 1 : 0; await change(() => supabase.from('catalog_chapters').insert(titles.map((title, i) => ({ course_id: course.id, title, position: start + i }))), `${titles.length} shared chapter(s) added.`); setChapterDrafts((old) => ({ ...old, [course.id]: '' })) }}>Add chapters</button><div className="catalog-actions"><button className="quiet" type="button" onClick={() => { const name = window.prompt('Course name:', course.name); if (name?.trim()) void change(() => supabase.from('catalog_courses').update({ name: name.trim() }).eq('id', course.id), 'Course updated for everyone.') }}>Rename course</button><button className="quiet" type="button" onClick={() => { const url = window.prompt('Drive folder link for this course:', course.resource_url ?? ''); if (url !== null) void change(() => supabase.from('catalog_courses').update({ resource_url: url.trim() || null }).eq('id', course.id), 'Course resource saved.') }}>Course resource</button><button className="quiet" type="button" onClick={() => { if (window.confirm(`Archive ${course.name} from the shared catalog?`)) void change(() => supabase.from('catalog_courses').update({ archived_at: new Date().toISOString() }).eq('id', course.id), 'Course archived for everyone.') }}>Archive course</button></div></>}
-        </div>}</Fragment>
-      })}</div>}
-      {admin && <form className="add-course" onSubmit={addCourse}><label htmlFor="course-name">Course name</label><input id="course-name" value={courseName} onChange={(e) => setCourseName(e.target.value)} required /><label htmlFor="course-credits">Credit hours</label><input id="course-credits" type="number" min={1} max={10} value={credits} onChange={(e) => setCredits(Number(e.target.value))} /><button disabled={busy}>Add course</button></form>}
-    </>}
-  </section>
+  async function saveInvite(event: FormEvent) {
+    event.preventDefault()
+    const { error: rpcError } = await supabase.rpc('set_study_group_invite_code', {
+      p_group_id: groupId,
+      p_code: inviteDraft.trim().toUpperCase(),
+    })
+    if (rpcError) { setError(rpcError.message); return }
+    setInvite(inviteDraft.trim().toUpperCase())
+    setStatus('Semester join code updated. Share the new code with classmates.')
+    await load()
+  }
+
+  async function saveCourse(course: Course, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const name = String(form.get('name') ?? '').trim()
+    const creditHours = Number(form.get('credit_hours'))
+    const resourceUrl = String(form.get('resource_url') ?? '').trim()
+    if (resourceUrl && !/^https?:\/\//i.test(resourceUrl)) { setError('Resource links must start with https:// or http://'); return }
+    await change(
+      () => supabase.from('catalog_courses').update({ name, credit_hours: creditHours, resource_url: resourceUrl || null }).eq('id', course.id),
+      `${name} updated for everyone.`,
+    )
+  }
+
+  async function saveChapter(chapter: Chapter, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const title = chapterTitle.trim()
+    const resourceUrl = chapterResource.trim()
+    if (resourceUrl && !/^https?:\/\//i.test(resourceUrl)) { setError('Resource links must start with https:// or http://'); return }
+    const saved = await change(
+      () => supabase.from('catalog_chapters').update({ title, resource_url: resourceUrl || null }).eq('id', chapter.id),
+      `${title} updated for everyone.`,
+    )
+    if (saved) setEditingChapter('')
+  }
+
+  async function addChapters(course: Course) {
+    const titles = (chapterDrafts[course.id] ?? '').split('\n').map((title) => title.trim()).filter(Boolean)
+    if (!titles.length) return
+    const startingPosition = course.chapters.length ? Math.max(...course.chapters.map((chapter) => chapter.position)) + 1 : 0
+    const saved = await change(
+      () => supabase.from('catalog_chapters').insert(titles.map((title, index) => ({
+        course_id: course.id,
+        title,
+        position: startingPosition + index,
+      }))),
+      `${titles.length} chapter${titles.length === 1 ? '' : 's'} added to the shared catalog.`,
+    )
+    if (saved) setChapterDrafts((current) => ({ ...current, [course.id]: '' }))
+  }
+
+  async function archive(kind: 'course' | 'chapter', id: string, name: string) {
+    const table = kind === 'course' ? 'catalog_courses' : 'catalog_chapters'
+    await change(() => supabase.from(table).update({ archived_at: new Date().toISOString() }).eq('id', id), `${name} archived. You can restore it from Admin tools.`)
+  }
+
+  async function restore(item: ArchivedItem) {
+    const table = item.kind === 'course' ? 'catalog_courses' : 'catalog_chapters'
+    await change(() => supabase.from(table).update({ archived_at: null }).eq('id', item.id), `${item.name} restored to the shared catalog.`)
+  }
+
+  async function deleteEmptyCourse(course: Course) {
+    if (!course.canDelete || !window.confirm(`Permanently delete ${course.name}? No student progress or notes exist for it.`)) return
+    const { error: deleteError } = await supabase.rpc('delete_empty_catalog_course', { p_course_id: course.id })
+    if (deleteError) { setError(deleteError.message); return }
+    setStatus(`${course.name} permanently deleted.`)
+    await load()
+  }
+
+  const totalCredits = courses.reduce((sum, course) => sum + course.credit_hours, 0)
+  const overall = totalCredits
+    ? Math.round(courses.reduce((sum, course) => sum + percent(course.chapters) * course.credit_hours, 0) / totalCredits)
+    : 0
+  const nextStudy = useMemo(() => {
+    const candidates = courses
+      .map((course) => ({ course, progress: percent(course.chapters) }))
+      .filter(({ course }) => course.chapters.some((chapter) => !chapter.done))
+      .sort((first, second) => first.progress - second.progress)
+    const course = candidates[0]?.course
+    return course ? { course, chapter: course.chapters.find((chapter) => !chapter.done)! } : null
+  }, [courses])
+
+  function openNextChapter() {
+    if (!nextStudy) return
+    setOpenCourse(nextStudy.course.id)
+    window.setTimeout(() => {
+      const checkbox = document.getElementById(`chapter-check-${nextStudy.chapter.id}`)
+      checkbox?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      checkbox?.focus()
+    }, 0)
+  }
+
+  if (loading) return <p role="status" aria-live="polite">Loading your semester…</p>
+
+  return (
+    <section aria-labelledby="greeting">
+      <h2 id="greeting">Your semester</h2>
+      {groups.length > 1 && (
+        <label className="group-select" htmlFor="semester-select">Semester
+          <select id="semester-select" value={groupId} onChange={(event) => setGroupId(event.target.value)}>
+            {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+          </select>
+        </label>
+      )}
+      {groups.length > 0 && (
+        <div className="overall">
+          <div className="ring" role="img" aria-label={`Overall progress: ${overall}% across ${totalCredits} credit hours`} style={{ background: `conic-gradient(var(--accent) ${overall}%, var(--track) 0)` }}>
+            <span aria-hidden="true">{overall}%</span>
+          </div>
+          <p>Overall progress across {totalCredits} credit hours</p>
+          <div className="streak-card"><strong>{streak} day{streak === 1 ? '' : 's'}</strong><span>current study streak</span></div>
+        </div>
+      )}
+      <p className="feedback error" role="alert">{error}</p>
+      <p className="feedback success" role="status" aria-live="polite">{status}</p>
+
+      {!groups.length ? (
+        <div className="onboarding">
+          <h3>Join your classmates</h3>
+          <p>Enter the class invite code to see shared courses. Your progress and notes stay private.</p>
+          <form onSubmit={joinGroup}>
+            <label htmlFor="join-code">Class invite code</label>
+            <input id="join-code" value={joinCode} onChange={(event) => setJoinCode(event.target.value.toUpperCase())} autoCapitalize="characters" required />
+            <button disabled={busy}>Join semester</button>
+          </form>
+          <p>Or create a semester and invite classmates:</p>
+          <form onSubmit={createGroup}>
+            <label htmlFor="group-name">Semester name</label>
+            <input id="group-name" value={groupName} onChange={(event) => setGroupName(event.target.value)} placeholder="e.g. Year 3, Semester 1" required />
+            <button disabled={busy}>Create semester</button>
+          </form>
+        </div>
+      ) : (
+        <>
+          {admin && (
+            <details className="admin-tools">
+              <summary>Admin tools</summary>
+              <div className="admin-tools-content">
+                <form className="invite-form" onSubmit={saveInvite}>
+                  <label htmlFor="custom-code">Class join code</label>
+                  <p className="muted">Use 6–24 letters or numbers, such as ST3RD1SEM.</p>
+                  <div className="inline-form">
+                    <input id="custom-code" value={inviteDraft} onChange={(event) => setInviteDraft(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 24))} minLength={6} maxLength={24} required />
+                    <button type="submit" disabled={busy || inviteDraft === invite}>Save code</button>
+                  </div>
+                </form>
+                <div className="invite-box" aria-label="Current class invite code">
+                  <span>Current invite code</span><code>{invite}</code>
+                  <button type="button" onClick={() => { void navigator.clipboard.writeText(invite); setStatus('Invite code copied.') }}>Copy code</button>
+                  <small>Anyone with this code can join this semester.</small>
+                </div>
+                <section className="archived-section" aria-labelledby="archived-heading">
+                  <h3 id="archived-heading">Archived courses and chapters</h3>
+                  {!archived.length ? <p className="muted">Nothing archived.</p> : (
+                    <ul className="archived-list">
+                      {archived.map((item) => (
+                        <li key={`${item.kind}-${item.id}`}>
+                          <div><strong>{item.name}</strong><small>{item.kind === 'course' ? 'Course' : `Chapter · ${item.courseName}`}</small></div>
+                          <button type="button" className="quiet" disabled={busy} onClick={() => void restore(item)}>Restore</button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </section>
+              </div>
+            </details>
+          )}
+
+          {nextStudy && (
+            <aside className="study-next" aria-labelledby="study-next-heading">
+              <div><p className="eyebrow">A good place to start</p><h3 id="study-next-heading">Study next</h3><p>{nextStudy.course.name} · {nextStudy.chapter.title}</p></div>
+              <button type="button" onClick={openNextChapter}>Open chapter</button>
+            </aside>
+          )}
+
+          <div className="course-grid" aria-label="Your courses">
+            {courses.map((course) => {
+              const expanded = openCourse === course.id
+              const courseProgress = percent(course.chapters)
+              return (
+                <Fragment key={course.id}>
+                  <button
+                    type="button"
+                    className={expanded ? 'tile open' : 'tile'}
+                    aria-label={`${course.name}: ${courseProgress}% complete, ${course.credit_hours} credit hours`}
+                    aria-expanded={expanded}
+                    onClick={() => setOpenCourse(expanded ? '' : course.id)}
+                  >
+                    <strong>{course.name}</strong><span className="pct">{courseProgress}%</span>
+                    <progress max={100} value={courseProgress} aria-label={`${course.name} completion`} />
+                    <small>{course.credit_hours} credit hours</small>
+                  </button>
+                  {expanded && (
+                    <article className="panel" aria-label={`${course.name} details`}>
+                      <h3>{course.name}</h3>
+                      {course.resource_url && <a className="resource-link" href={course.resource_url} target="_blank" rel="noreferrer">Course resources <span aria-hidden="true">↗</span></a>}
+                      {!course.chapters.length && <p className="muted">No active chapters yet.</p>}
+                      <ul className="chapter-list">
+                        {course.chapters.map((chapter) => (
+                          <li key={chapter.id} id={`chapter-${chapter.id}`} className={nextStudy?.chapter.id === chapter.id ? 'chapter-row next-chapter' : 'chapter-row'}>
+                            {editingChapter === chapter.id ? (
+                              <form className="chapter-edit" onSubmit={(event) => void saveChapter(chapter, event)}>
+                                <label htmlFor={`chapter-title-${chapter.id}`}>Chapter title</label>
+                                <input id={`chapter-title-${chapter.id}`} value={chapterTitle} onChange={(event) => setChapterTitle(event.target.value)} required />
+                                <label htmlFor={`chapter-resource-${chapter.id}`}>Drive resource link</label>
+                                <input id={`chapter-resource-${chapter.id}`} type="url" placeholder="https://drive.google.com/…" value={chapterResource} onChange={(event) => setChapterResource(event.target.value)} />
+                                <div className="form-actions"><button type="submit" disabled={busy}>Save changes</button><button type="button" className="quiet" onClick={() => setEditingChapter('')}>Cancel</button></div>
+                              </form>
+                            ) : (
+                              <>
+                                <label className="chapter-check" htmlFor={`chapter-check-${chapter.id}`}>
+                                  <input id={`chapter-check-${chapter.id}`} type="checkbox" checked={chapter.done} disabled={busy} onChange={() => void markChapter(chapter)} />
+                                  <span>{chapter.title}{nextStudy?.chapter.id === chapter.id && <span className="sr-only">, recommended next chapter</span>}</span>
+                                </label>
+                                <div className="chapter-actions">
+                                  {chapter.resource_url && <a className="resource-link" href={chapter.resource_url} target="_blank" rel="noreferrer">Resource <span aria-hidden="true">↗</span></a>}
+                                  <button type="button" className="quiet" aria-expanded={noteChapter === chapter.id} onClick={() => setNoteChapter(noteChapter === chapter.id ? '' : chapter.id)}>Notes{chapter.notes > 0 ? ` · ${chapter.notes}` : ''}</button>
+                                  {admin && <>
+                                    <button type="button" className="quiet" onClick={() => { setEditingChapter(chapter.id); setChapterTitle(chapter.title); setChapterResource(chapter.resource_url ?? '') }}>Edit</button>
+                                    <button type="button" className="quiet" disabled={busy} onClick={() => void archive('chapter', chapter.id, chapter.title)}>Archive</button>
+                                  </>}
+                                </div>
+                                {noteChapter === chapter.id && <ChapterNotes chapterId={chapter.id} onChange={() => void load()} />}
+                              </>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+
+                      {admin && (
+                        <>
+                          <form className="chapter-add" onSubmit={(event) => { event.preventDefault(); void addChapters(course) }}>
+                            <label htmlFor={`chapters-${course.id}`}>Add chapters, one per line</label>
+                            <textarea id={`chapters-${course.id}`} rows={3} value={chapterDrafts[course.id] ?? ''} onChange={(event) => setChapterDrafts((current) => ({ ...current, [course.id]: event.target.value }))} />
+                            <button type="submit" disabled={busy || !chapterDrafts[course.id]?.trim()}>Add chapters</button>
+                          </form>
+                          <details className="admin-editor">
+                            <summary>Edit course details</summary>
+                            <form key={`${course.id}-${course.name}-${course.credit_hours}-${course.resource_url ?? ''}`} onSubmit={(event) => void saveCourse(course, event)}>
+                              <label htmlFor={`course-name-${course.id}`}>Course name</label>
+                              <input id={`course-name-${course.id}`} name="name" defaultValue={course.name} required />
+                              <label htmlFor={`course-credits-${course.id}`}>Credit hours</label>
+                              <input id={`course-credits-${course.id}`} type="number" name="credit_hours" min={1} max={10} defaultValue={course.credit_hours} required />
+                              <label htmlFor={`course-resource-${course.id}`}>Drive folder link</label>
+                              <input id={`course-resource-${course.id}`} type="url" name="resource_url" placeholder="https://drive.google.com/…" defaultValue={course.resource_url ?? ''} />
+                              <button type="submit" disabled={busy}>Save course</button>
+                            </form>
+                          </details>
+                          <div className="catalog-actions">
+                            <button type="button" className="quiet" disabled={busy} onClick={() => void archive('course', course.id, course.name)}>Archive course</button>
+                            {course.canDelete && <button type="button" className="danger" disabled={busy} onClick={() => void deleteEmptyCourse(course)}>Delete unused course</button>}
+                          </div>
+                          {!course.canDelete && <small className="muted">This course has progress or notes, so it can be archived but not permanently deleted.</small>}
+                        </>
+                      )}
+                    </article>
+                  )}
+                </Fragment>
+              )
+            })}
+          </div>
+
+          {admin && (
+            <form className="add-course" onSubmit={(event) => void addCourse(event)}>
+              <h3>Add a course</h3>
+              <label htmlFor="course-name">Course name</label>
+              <input id="course-name" value={courseName} onChange={(event) => setCourseName(event.target.value)} required />
+              <label htmlFor="course-credits">Credit hours</label>
+              <input id="course-credits" type="number" min={1} max={10} value={credits} onChange={(event) => setCredits(Number(event.target.value))} required />
+              <button type="submit" disabled={busy || !courseName.trim()}>Add course</button>
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  )
 }
