@@ -146,7 +146,7 @@ begin
   if length(trim(coalesce(p_name,''))) not between 1 and 100 then raise exception 'Semester name must be 1 to 100 characters'; end if;
   insert into public.study_groups(id,name,owner_id) values (v_group,trim(p_name),v_user);
   insert into public.group_members(group_id,user_id,role) values (v_group,v_user,'admin');
-  insert into public.group_invites(group_id,code,created_by) values (v_group,upper(substr(encode(gen_random_bytes(8),'hex'),1,12)),v_user);
+  insert into public.group_invites(group_id,code,created_by) values (v_group,upper(substr(replace(gen_random_uuid()::text,'-',''),1,12)),v_user);
   return v_group;
 end $$;
 
@@ -174,7 +174,7 @@ insert into public.group_members(group_id,user_id,role)
 select g.id,g.owner_id,'admin' from public.study_groups g where g.name = 'My Semester'
 on conflict do nothing;
 insert into public.group_invites(group_id,code,created_by)
-select g.id, upper(substr(encode(gen_random_bytes(8),'hex'),1,12)),g.owner_id from public.study_groups g where g.name = 'My Semester'
+select g.id, upper(substr(replace(gen_random_uuid()::text,'-',''),1,12)),g.owner_id from public.study_groups g where g.name = 'My Semester'
   and not exists (select 1 from public.group_invites i where i.group_id=g.id and i.revoked_at is null);
 insert into public.catalog_courses(id,group_id,name,credit_hours,position,resource_url)
 select c.id,g.id,c.name,c.credit_hours,row_number() over (partition by c.user_id order by c.created_at,c.id)-1,c.resource_url
