@@ -11,7 +11,8 @@ StudySync is a shared semester course catalog with private study tracking. Class
 5. To enable custom class codes, safe deletion of unused courses, and daily streaks, run [`supabase/migrations/20261216_admin_study_flow.sql`](supabase/migrations/20261216_admin_study_flow.sql) after the shared catalog migration.
 6. To enable private exam dates and chapter-per-day plans, run [`supabase/migrations/20261216_course_exam_plans.sql`](supabase/migrations/20261216_course_exam_plans.sql) after the admin study flow migration.
 7. To enable safe deletion of accidental, unused semesters, run [`supabase/migrations/20261216_delete_empty_semester.sql`](supabase/migrations/20261216_delete_empty_semester.sql).
-8. Create `.env.local` beside `package.json` with your Supabase project URL and **publishable** key:
+8. To enable anonymous class progress totals, run [`supabase/migrations/20261216_class_progress.sql`](supabase/migrations/20261216_class_progress.sql). This adds per-semester opt-in and only returns totals after at least three classmates opt in.
+9. Create `.env.local` beside `package.json` with your Supabase project URL and **publishable** key:
 
    ```text
    VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
@@ -20,7 +21,7 @@ StudySync is a shared semester course catalog with private study tracking. Class
 
    Never put a Supabase secret or `service_role` key in the browser app or GitHub. `.env.local` is ignored by Git.
 
-9. Run `npm run dev` and open the local URL Vite prints. A new user can enter a class invite code or create a semester. The first existing account gets a private migrated semester; the admin can set a memorable code in Admin tools.
+10. Run `npm run dev` and open the local URL Vite prints. A new user can enter a class invite code or create a semester. The first existing account gets a private migrated semester; the admin can set a memorable code in Admin tools.
 
 ## Sharing and privacy
 
@@ -31,6 +32,8 @@ StudySync is a shared semester course catalog with private study tracking. Class
 - Students can open resource links and mark chapters complete. Progress rows are created only when a student marks a chapter, so a new member starts at 0%.
 - The home view recommends the next unfinished chapter from the least-complete course. Completing a chapter records a private study day for the streak.
 - Exam dates are private per student. Each course shows the countdown, unfinished chapter count, and a daily target based on the days remaining.
+- Class progress is optional. Each student opts in separately for each semester; only anonymous chapter totals appear and only when at least three people opt in.
+- After one successful online visit, the app shell and last saved course outline are available offline on that device. Chapter completion changes made offline queue per signed-in account and sync when internet returns. Notes, class totals, and admin edits require a connection.
 - Chapter notes and uploaded images are private to their author. The `note-images` bucket must stay private; signed URLs are used to display images.
 - Google Drive controls access to the linked documents. Set the shared folders to “Anyone with the link can view” if every class member should be able to open them.
 

@@ -24,10 +24,12 @@
 - `npm run build`, `npm run lint`, and `git diff --check` pass
 
 ## Next
-- Consider optional class progress, then offline support
+- Run `supabase/migrations/20261216_class_progress.sql` in Supabase SQL Editor, then verify anonymous totals with at least three opt-in accounts and test offline chapter updates in the browser.
+- After the user reviews the local preview, commit/push and deploy only when asked.
 
 ## Later
-- Study next card, exam countdown, quick-log/streak, class progress view, and offline support
+- Quick-log improvements
 
 ## Last session
 - 2026-12-16: published multi-semester creation and guarded empty-semester deletion to `master` and Netlify
+- 2026-12-16: added opt-in class aggregates with a three-person minimum and offline app shell/course cache with queued progress sync on `codex/class-progress-offline`; Supabase migration and browser verification remain

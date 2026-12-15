@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import type { FormEvent } from 'react'
 import ChapterNotes from './ChapterNotes'
 import { supabase } from './lib/supabase'
+import { queueChapterProgress, readOfflineSnapshot, readPendingProgress, saveOfflineSnapshot, savePendingProgress } from './lib/offline'
 
 type Chapter = {
   id: string
@@ -24,7 +25,7 @@ type Course = {
   canDelete: boolean
   exam_date: string | null
 }
-type Group = { id: string; name: string; role: 'admin' | 'member'; courseCount: number; isOwner: boolean }
+type Group = { id: string; name: string; role: 'admin' | 'member'; courseCount: number; isOwner: boolean; share_progress?: boolean }
 type ArchivedItem = { id: string; courseId: string; name: string; courseName: string; kind: 'course' | 'chapter' }
 
 const percent = (chapters: Chapter[]) =>
@@ -70,7 +71,9 @@ function examPlan(course: Course) {
   }
 }
 
-export default function Courses() {
+type ClassProgress = { available: boolean; participants: number; required: number; chapters: Array<{ chapter_id: string; done_count: number; participants: number }> }
+
+export default function Courses({ userId }: { userId: string }) {
   const [groups, setGroups] = useState<Group[]>([])
   const [groupId, setGroupId] = useState('')
   const [courses, setCourses] = useState<Course[]>([])
@@ -94,6 +97,10 @@ export default function Courses() {
   const [noteChapter, setNoteChapter] = useState('')
   const [streak, setStreak] = useState(0)
   const [examDrafts, setExamDrafts] = useState<Record<string, string>>({})
+  const [offline, setOffline] = useState(!navigator.onLine)
+  const [pendingCount, setPendingCount] = useState(() => readPendingProgress(userId).length)
+  const [classProgress, setClassProgress] = useState<ClassProgress | null>(null)
+  const [classProgressBusy, setClassProgressBusy] = useState(false)
   const selectedGroup = groups.find((group) => group.id === groupId)
 
   const load = useCallback(async (showLoading = false, preferredGroupId = groupId) => {
@@ -102,7 +109,7 @@ export default function Courses() {
     try {
       const { data: memberships, error: memberError } = await supabase
         .from('group_members')
-        .select('group_id, user_id, role, study_groups(id,name,owner_id,catalog_courses(id,archived_at))')
+        .select('group_id, user_id, role, share_progress, study_groups(id,name,owner_id,catalog_courses(id,archived_at))')
         .order('joined_at')
       if (memberError) throw memberError
       const memberGroups: Group[] = (memberships ?? []).flatMap((row: any) =>
@@ -110,6 +117,7 @@ export default function Courses() {
           id: row.study_groups.id,
           name: row.study_groups.name,
           role: row.role,
+          share_progress: Boolean(row.share_progress),
           isOwner: row.user_id === row.study_groups.owner_id,
           courseCount: (row.study_groups.catalog_courses ?? []).filter((course: any) => !course.archived_at).length,
         }] : [],
@@ -184,14 +192,100 @@ export default function Courses() {
       setExamDrafts(Object.fromEntries(activeCourses.map((course) => [course.id, course.exam_date ?? ''])))
       setArchived(deleted)
       setStreak(streakLength((dayRows ?? []).map((row: any) => row.study_date)))
+      setClassProgress(null)
+      setOffline(!navigator.onLine)
+      saveOfflineSnapshot(userId, {
+        groups: memberGroups, groupId: selected.id, courses: activeCourses, archived: deleted,
+        admin: selected.role === 'admin', streak: streakLength((dayRows ?? []).map((row: any) => row.study_date)),
+        studyDays: (dayRows ?? []).map((row: any) => row.study_date), savedAt: Date.now(),
+      })
+      setPendingCount(readPendingProgress(userId).length)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load this semester. Check the latest Supabase migration and try again.')
+      const cached = readOfflineSnapshot(userId, preferredGroupId)
+      const isNetworkFailure = !navigator.onLine || cause instanceof TypeError || (cause instanceof Error && /fetch|network|offline|connection/i.test(cause.message))
+      if (cached && isNetworkFailure) {
+        const pending = readPendingProgress(userId)
+        const pendingByChapter = new Map(pending.map((item) => [item.chapter_id, item]))
+        const cachedCourses = cached.courses as unknown as Course[]
+        setGroups(cached.groups as unknown as Group[])
+        setGroupId(cached.groupId)
+        setAdmin(cached.admin)
+        setArchived(cached.archived as unknown as ArchivedItem[])
+        setCourses(cachedCourses.map((course) => ({ ...course, chapters: course.chapters.map((chapter) => ({ ...chapter, done: pendingByChapter.get(chapter.id)?.done ?? chapter.done })) })))
+        setStreak(cached.streak)
+        setInvite('')
+        setExamDrafts(Object.fromEntries(cachedCourses.map((course) => [course.id, course.exam_date ?? ''])))
+        setClassProgress(null)
+        setOffline(true)
+        setPendingCount(pending.length)
+        setStatus('Offline view: showing the last saved courses. Notes, class totals, and admin changes need a connection.')
+        setError('')
+      } else setError(cause instanceof Error ? cause.message : 'Could not load this semester. Check the latest Supabase migration and try again.')
     } finally {
       setLoading(false)
     }
-  }, [groupId])
+  }, [groupId, userId])
 
   useEffect(() => { void Promise.resolve().then(() => load()) }, [load])
+
+  const syncPendingProgress = useCallback(async () => {
+    if (!navigator.onLine) { setOffline(true); return }
+    setOffline(false)
+    const pending = readPendingProgress(userId)
+    if (!pending.length) { setPendingCount(0); return }
+    const failed = [] as typeof pending
+    for (const item of pending) {
+      try {
+        const { error: progressError } = await supabase.from('chapter_progress').upsert(
+          { chapter_id: item.chapter_id, done: item.done }, { onConflict: 'user_id,chapter_id' },
+        )
+        if (progressError) { failed.push(item); continue }
+        if (item.study_date) {
+          const { error: dayError } = await supabase.from('study_days').upsert(
+            { study_date: item.study_date }, { onConflict: 'user_id,study_date', ignoreDuplicates: true },
+          )
+          if (dayError) { failed.push(item); continue }
+        }
+      } catch {
+        failed.push(item)
+      }
+    }
+    savePendingProgress(userId, failed)
+    setPendingCount(failed.length)
+    if (failed.length) setStatus('Some offline progress is still waiting to sync. Keep the app open while connected and try Sync now.')
+    else if (pending.length) { setStatus('Offline progress synced.'); await load() }
+  }, [load, userId])
+
+  useEffect(() => {
+    const onOnline = () => { void syncPendingProgress() }
+    const onOffline = () => setOffline(true)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    if (navigator.onLine) window.setTimeout(() => { void syncPendingProgress() }, 0)
+    return () => { window.removeEventListener('online', onOnline); window.removeEventListener('offline', onOffline) }
+  }, [syncPendingProgress])
+
+  async function setShareProgress(share: boolean) {
+    if (!groupId) return
+    setClassProgressBusy(true)
+    const { error: rpcError } = await supabase.rpc('set_class_progress_sharing', { p_group_id: groupId, p_share: share })
+    if (rpcError) setError(rpcError.message)
+    else {
+      setGroups((current) => current.map((group) => group.id === groupId ? { ...group, share_progress: share } : group))
+      setStatus(share ? 'Your completion counts are included anonymously for this semester.' : 'Your completion counts are no longer included.')
+      setClassProgress(null)
+    }
+    setClassProgressBusy(false)
+  }
+
+  async function loadClassProgress() {
+    if (!groupId || !navigator.onLine) { setError('Connect to the internet to load class totals.'); return }
+    setClassProgressBusy(true)
+    const { data, error: rpcError } = await supabase.rpc('get_anonymous_class_progress', { p_group_id: groupId })
+    if (rpcError) setError(rpcError.message)
+    else setClassProgress(data as ClassProgress)
+    setClassProgressBusy(false)
+  }
 
   async function change(action: () => PromiseLike<{ error: { message: string } | null }>, message: string) {
     setBusy(true)
@@ -296,11 +390,23 @@ export default function Courses() {
   }
 
   async function markChapter(chapter: Chapter) {
+    const nextDone = !chapter.done
+    if (!navigator.onLine) {
+      const count = queueChapterProgress(userId, chapter.id, nextDone, nextDone ? localDate() : undefined)
+      setCourses((current) => current.map((course) => ({ ...course, chapters: course.chapters.map((item) => item.id === chapter.id ? { ...item, done: nextDone, hasProgress: true } : item) })))
+      setPendingCount(count)
+      const pending = readPendingProgress(userId)
+      const updatedCourses = courses.map((course) => ({ ...course, chapters: course.chapters.map((item) => item.id === chapter.id ? { ...item, done: nextDone, hasProgress: true } : item) }))
+      const cachedDays = readOfflineSnapshot(userId, groupId)?.studyDays ?? []
+      const studyDays = [...new Set([...cachedDays, ...pending.flatMap((item) => item.study_date ? [item.study_date] : [])])]
+      saveOfflineSnapshot(userId, { groups: groups as unknown as Array<Record<string, unknown>>, groupId, courses: updatedCourses as unknown as Array<Record<string, unknown>>, archived: archived as unknown as Array<Record<string, unknown>>, admin, streak: streakLength(studyDays), studyDays, savedAt: Date.now() })
+      setStatus(`${chapter.title} saved on this device. It will sync when you’re online.`)
+      return
+    }
     setBusy(true)
     setError('')
     setStatus('')
     try {
-      const nextDone = !chapter.done
       const { error: saveError } = await supabase.from('chapter_progress').upsert(
         { chapter_id: chapter.id, done: nextDone },
         { onConflict: 'user_id,chapter_id' },
@@ -316,7 +422,13 @@ export default function Courses() {
       setStatus(`${chapter.title} marked ${nextDone ? 'complete' : 'incomplete'}.`)
       await load()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not save study progress.')
+      if (cause instanceof TypeError || (cause instanceof Error && /fetch|network|offline|connection/i.test(cause.message))) {
+        const count = queueChapterProgress(userId, chapter.id, nextDone, nextDone ? localDate() : undefined)
+        setPendingCount(count)
+        setCourses((current) => current.map((course) => ({ ...course, chapters: course.chapters.map((item) => item.id === chapter.id ? { ...item, done: nextDone, hasProgress: true } : item) })))
+        setOffline(true)
+        setStatus(`${chapter.title} saved on this device. It will sync when you’re online.`)
+      } else setError(cause instanceof Error ? cause.message : 'Could not save study progress.')
     } finally {
       setBusy(false)
     }
@@ -477,6 +589,7 @@ export default function Courses() {
       )}
       <p className="feedback error" role="alert">{error}</p>
       <p className="feedback success" role="status" aria-live="polite">{status}</p>
+      {offline && <aside className="offline-banner" role="status"><strong>You’re offline</strong><span>Saved courses are available on this device. {pendingCount ? `${pendingCount} progress change${pendingCount === 1 ? '' : 's'} waiting to sync.` : 'Changes will sync when connected.'}</span>{pendingCount > 0 && <button type="button" disabled={!navigator.onLine || busy} onClick={() => void syncPendingProgress()}>Sync now</button>}</aside>}
 
       {!groups.length ? (
         <div className="onboarding">
@@ -545,6 +658,22 @@ export default function Courses() {
               <button type="button" onClick={openNextChapter}>Open chapter</button>
             </aside>
           )}
+
+          <details className="class-progress" onToggle={(event) => { if (event.currentTarget.open && !classProgress && navigator.onLine) void loadClassProgress() }}>
+            <summary>Anonymous class progress</summary>
+            <div className="class-progress-content">
+              <label className="share-progress-toggle"><input type="checkbox" checked={Boolean(selectedGroup?.share_progress)} disabled={classProgressBusy || offline} onChange={(event) => void setShareProgress(event.target.checked)} /><span>Include my progress in anonymous totals</span></label>
+              <p className="muted">Your name and individual chapters are never shown. Totals appear only after at least 3 classmates opt in. This setting applies to this semester.</p>
+              {!navigator.onLine && <p className="muted">Connect to load the latest class totals.</p>}
+              {classProgress && (classProgress.available
+                ? <ul className="class-progress-list">{classProgress.chapters.map((entry) => {
+                  const chapter = courses.flatMap((course) => course.chapters).find((item) => item.id === entry.chapter_id)
+                  return chapter ? <li key={entry.chapter_id}><span>{chapter.title}</span><strong>{entry.done_count} of {entry.participants}</strong></li> : null
+                })}</ul>
+                : <p className="muted">Anonymous totals unlock after at least {classProgress.required} classmates opt in. The current number of participants is hidden.</p>)}
+              <button type="button" className="quiet" disabled={classProgressBusy || offline} onClick={() => void loadClassProgress()}>{classProgressBusy ? 'Loading…' : 'Refresh class totals'}</button>
+            </div>
+          </details>
 
           <div className="course-grid" aria-label="Your courses">
             {courses.map((course) => {

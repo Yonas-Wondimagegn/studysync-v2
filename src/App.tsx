@@ -64,7 +64,7 @@ export default function App() {
       <main>
         <h1>StudySync</h1>
         <p>Signed in as {session.user.email}</p>
-        <Courses />
+        <Courses userId={session.user.id} />
         <button onClick={signOut} disabled={busy}>{busy ? 'Signing out…' : 'Sign out'}</button>
         <p role="status" aria-live="polite">{message}</p>
       </main>

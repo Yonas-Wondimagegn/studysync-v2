@@ -105,6 +105,17 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .study-next > div { display: grid; gap: 3px; min-width: 0; }
 .study-next h3 { font-size: 1.3rem; }
 .study-next p:last-child { color: var(--muted); overflow-wrap: anywhere; }
+.offline-banner { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin: 14px 0; padding: 14px 16px; border: 1px solid var(--accent); border-radius: 14px; background: var(--card); }
+.offline-banner span { flex: 1 1 220px; color: var(--muted); }
+.class-progress { margin: 14px 0; border: 1px solid var(--track); border-radius: 16px; background: var(--card); }
+.class-progress > summary { min-height: 48px; padding: 12px 16px; color: var(--accent); cursor: pointer; font-weight: 700; }
+.class-progress-content { display: grid; gap: 12px; padding: 0 16px 16px; }
+.share-progress-toggle { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.share-progress-toggle input { width: 20px; height: 20px; }
+.class-progress-list { display: grid; gap: 8px; padding: 0; list-style: none; }
+.class-progress-list li { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px solid var(--track); border-radius: 10px; }
+.class-progress-list li span { overflow-wrap: anywhere; }
+.class-progress-list li strong { white-space: nowrap; color: var(--accent); }
 .eyebrow { color: var(--accent); font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .exam-summary { display: grid; gap: 2px; width: 100%; padding-top: 6px; border-top: 1px solid var(--track); }
 .exam-summary strong, .exam-plan strong { color: var(--accent); font-size: .88rem; }
