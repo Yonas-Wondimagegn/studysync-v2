@@ -19,15 +19,15 @@
 - User confirmed the exam countdown and daily chapter plan work on the live site
 - On `codex/multi-semester`, added a create-another-semester form and clearer semester selector labels with course counts and role
 - Added owner-only deletion for a semester only when it has no other members, progress, or notes; added `supabase/migrations/20261216_delete_empty_semester.sql`
-- User reviewed the local preview and confirmed the update works
+- User reviewed the local preview and confirmed multi-semester and safe deletion work
+- Fast-forward merged to `master`; verified Netlify serves the updated app bundle
 - `npm run build`, `npm run lint`, and `git diff --check` pass
 
 ## Next
-- Apply `supabase/migrations/20261216_delete_empty_semester.sql` in Supabase, then review create/switch/delete-empty-semester locally
-- Push and publish the multi-semester change after the user approves the preview
+- Consider optional class progress, then offline support
 
 ## Later
 - Study next card, exam countdown, quick-log/streak, class progress view, and offline support
 
 ## Last session
-- 2026-12-16: added multi-semester creation, a clearer selector, and guarded empty-semester deletion on `codex/multi-semester`
+- 2026-12-16: published multi-semester creation and guarded empty-semester deletion to `master` and Netlify
