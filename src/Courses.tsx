@@ -22,6 +22,7 @@ type Course = {
   archived_at: string | null
   chapters: Chapter[]
   canDelete: boolean
+  exam_date: string | null
 }
 type Group = { id: string; name: string; role: 'admin' | 'member' }
 type ArchivedItem = { id: string; courseId: string; name: string; courseName: string; kind: 'course' | 'chapter' }
@@ -44,6 +45,29 @@ function streakLength(days: string[]) {
     today.setUTCDate(today.getUTCDate() - 1)
   }
   return streak
+}
+
+function examPlan(course: Course) {
+  if (!course.exam_date) return null
+  const [year, month, day] = course.exam_date.split('-').map(Number)
+  const exam = new Date(year, month - 1, day)
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+  const daysUntil = Math.round((exam.getTime() - today.getTime()) / 86_400_000)
+  const chaptersLeft = course.chapters.filter((chapter) => !chapter.done).length
+  const formattedDate = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(exam)
+  if (daysUntil < 0) {
+    return { title: `Exam date passed · ${formattedDate}`, detail: chaptersLeft ? `${chaptersLeft} chapter${chaptersLeft === 1 ? '' : 's'} still unchecked` : 'All chapters are complete' }
+  }
+  if (chaptersLeft === 0) {
+    return { title: daysUntil === 0 ? 'Exam today' : `Exam in ${daysUntil} day${daysUntil === 1 ? '' : 's'}`, detail: 'All chapters complete. You’re ready.' }
+  }
+  const studyDays = Math.max(1, daysUntil)
+  const perDay = Math.ceil(chaptersLeft / studyDays)
+  return {
+    title: daysUntil === 0 ? 'Exam today' : `Exam in ${daysUntil} day${daysUntil === 1 ? '' : 's'}`,
+    detail: `${chaptersLeft} chapter${chaptersLeft === 1 ? '' : 's'} left · ${perDay} per day for ${studyDays} study day${studyDays === 1 ? '' : 's'}`,
+  }
 }
 
 export default function Courses() {
@@ -69,6 +93,7 @@ export default function Courses() {
   const [chapterResource, setChapterResource] = useState('')
   const [noteChapter, setNoteChapter] = useState('')
   const [streak, setStreak] = useState(0)
+  const [examDrafts, setExamDrafts] = useState<Record<string, string>>({})
 
   const load = useCallback(async (showLoading = false) => {
     if (showLoading) setLoading(true)
@@ -91,6 +116,7 @@ export default function Courses() {
         setInvite('')
         setAdmin(false)
         setStreak(0)
+        setExamDrafts({})
         return
       }
       setGroupId(selected.id)
@@ -106,17 +132,22 @@ export default function Courses() {
       if (daysError) throw daysError
       const allChapters = (courseRows ?? []).flatMap((course: any) => course.catalog_chapters ?? [])
       const chapterIds = allChapters.map((chapter: any) => chapter.id)
-      const [{ data: progressRows, error: progressError }, { data: noteRows, error: notesError }] = await Promise.all([
+      const courseIds = (courseRows ?? []).map((course: any) => course.id)
+      const [{ data: progressRows, error: progressError }, { data: noteRows, error: notesError }, { data: examRows, error: examsError }] = await Promise.all([
         chapterIds.length ? supabase.from('chapter_progress').select('chapter_id,done').in('chapter_id', chapterIds) : Promise.resolve({ data: [], error: null }),
         chapterIds.length ? supabase.from('chapter_notes').select('chapter_id').in('chapter_id', chapterIds) : Promise.resolve({ data: [], error: null }),
+        courseIds.length ? supabase.from('course_exam_dates').select('course_id,exam_date').in('course_id', courseIds) : Promise.resolve({ data: [], error: null }),
       ])
       if (progressError) throw progressError
       if (notesError) throw notesError
+      if (examsError) throw examsError
 
       const progressByChapter = new Map<string, { done: boolean; exists: boolean }>()
       for (const row of progressRows ?? []) progressByChapter.set((row as any).chapter_id, { done: Boolean((row as any).done), exists: true })
       const noteCounts = new Map<string, number>()
       for (const row of noteRows ?? []) noteCounts.set((row as any).chapter_id, (noteCounts.get((row as any).chapter_id) ?? 0) + 1)
+      const examDates = new Map<string, string>()
+      for (const row of examRows ?? []) examDates.set((row as any).course_id, (row as any).exam_date)
 
       const deleted: ArchivedItem[] = []
       const activeCourses: Course[] = (courseRows ?? []).flatMap((raw: any) => {
@@ -138,11 +169,12 @@ export default function Courses() {
         const canDelete = rawChapters.every((chapter: any) =>
           !progressByChapter.has(chapter.id) && !noteCounts.has(chapter.id),
         )
-        return [{ ...raw, chapters, canDelete }]
+        return [{ ...raw, chapters, canDelete, exam_date: examDates.get(raw.id) ?? null }]
       })
       setInvite(inviteRows?.[0]?.code ?? '')
       setInviteDraft(inviteRows?.[0]?.code ?? '')
       setCourses(activeCourses)
+      setExamDrafts(Object.fromEntries(activeCourses.map((course) => [course.id, course.exam_date ?? ''])))
       setArchived(deleted)
       setStreak(streakLength((dayRows ?? []).map((row: any) => row.study_date)))
     } catch (cause) {
@@ -223,6 +255,31 @@ export default function Courses() {
     setCourseName('')
     setStatus('Course added to the shared catalog.')
     await load()
+  }
+
+  async function saveExamDate(course: Course, event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const examDate = examDrafts[course.id] ?? ''
+    if (!examDate) {
+      setError('Choose an exam date or use Clear date to remove the plan.')
+      return
+    }
+    await change(
+      () => supabase.from('course_exam_dates').upsert(
+        { course_id: course.id, exam_date: examDate },
+        { onConflict: 'user_id,course_id' },
+      ),
+      `Exam plan saved for ${course.name}.`,
+    )
+  }
+
+  async function clearExamDate(course: Course) {
+    setExamDrafts((current) => ({ ...current, [course.id]: '' }))
+    if (!course.exam_date) return
+    await change(
+      () => supabase.from('course_exam_dates').delete().eq('course_id', course.id),
+      `Exam date removed for ${course.name}.`,
+    )
   }
 
   async function markChapter(chapter: Chapter) {
@@ -432,6 +489,7 @@ export default function Courses() {
             {courses.map((course) => {
               const expanded = openCourse === course.id
               const courseProgress = percent(course.chapters)
+              const plan = examPlan(course)
               return (
                 <Fragment key={course.id}>
                   <button
@@ -444,11 +502,22 @@ export default function Courses() {
                     <strong>{course.name}</strong><span className="pct">{courseProgress}%</span>
                     <progress max={100} value={courseProgress} aria-label={`${course.name} completion`} />
                     <small>{course.credit_hours} credit hours</small>
+                    {plan && <span className="exam-summary"><strong>{plan.title}</strong><small>{plan.detail}</small></span>}
                   </button>
                   {expanded && (
                     <article className="panel" aria-label={`${course.name} details`}>
                       <h3>{course.name}</h3>
                       {course.resource_url && <a className="resource-link" href={course.resource_url} target="_blank" rel="noreferrer">Course resources <span aria-hidden="true">↗</span></a>}
+                      <form className="exam-editor" onSubmit={(event) => void saveExamDate(course, event)}>
+                        <label htmlFor={`exam-date-${course.id}`}>My exam date</label>
+                        <p className="muted">This date and study plan are private to your account.</p>
+                        <div className="exam-form-row">
+                          <input id={`exam-date-${course.id}`} type="date" value={examDrafts[course.id] ?? ''} onChange={(event) => setExamDrafts((current) => ({ ...current, [course.id]: event.target.value }))} />
+                          <button type="submit" disabled={busy || !(examDrafts[course.id] ?? '')}>Save date</button>
+                          <button type="button" className="quiet" disabled={busy || !course.exam_date} onClick={() => void clearExamDate(course)}>Clear date</button>
+                        </div>
+                        {plan && <div className="exam-plan" role="status"><strong>{plan.title}</strong><span>{plan.detail}</span></div>}
+                      </form>
                       {!course.chapters.length && <p className="muted">No active chapters yet.</p>}
                       <ul className="chapter-list">
                         {course.chapters.map((chapter) => (

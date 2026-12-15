@@ -102,6 +102,15 @@ button:disabled { cursor: not-allowed; opacity: 0.65; }
 .study-next h3 { font-size: 1.3rem; }
 .study-next p:last-child { color: var(--muted); overflow-wrap: anywhere; }
 .eyebrow { color: var(--accent); font-size: .8rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+.exam-summary { display: grid; gap: 2px; width: 100%; padding-top: 6px; border-top: 1px solid var(--track); }
+.exam-summary strong, .exam-plan strong { color: var(--accent); font-size: .88rem; }
+.exam-summary small { overflow-wrap: anywhere; }
+.exam-editor { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--track); border-radius: 14px; background: #191715; }
+.exam-editor > p { margin-top: -6px; }
+.exam-form-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.exam-form-row input { flex: 1 1 180px; }
+.exam-plan { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--card); }
+.exam-plan span { color: var(--muted); }
 .notes-panel { display: grid; width: 100%; gap: 10px; padding: 14px; border: 1px solid var(--track); border-radius: 14px; background: #191715; }
 .notes-panel form { display: grid; gap: 8px; }
 .notes-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -226,6 +235,9 @@ input[type='checkbox'] { width: 22px; height: 22px; min-height: 0; flex: none; a
   .notes-list li { flex-direction: column; }
   .study-next { align-items: stretch; flex-direction: column; }
   .study-next button { width: 100%; }
+  .exam-form-row { display: grid; grid-template-columns: 1fr 1fr; }
+  .exam-form-row input { grid-column: 1 / -1; }
+  .exam-form-row button { width: 100%; }
   .overall { align-items: center; }
   .streak-card { flex: 1; }
   .archived-list li { align-items: flex-start; }

@@ -15,15 +15,16 @@
 - Added admin controls for custom class codes, editing resources, restoring archives, and safe deletion of unused courses
 - Added a Study next recommendation, personal daily streak recording, and mobile/accessibility improvements
 - Added and applied `supabase/migrations/20261216_admin_study_flow.sql` for custom invite codes, guarded course deletion, and private study days
+- Added per-student exam dates and chapter-per-day plans, with countdowns shown on each course and an optional migration at `supabase/migrations/20261216_course_exam_plans.sql`
 - User reviewed the local preview and confirmed the update works
 - `npm run build`, `npm run lint`, and `git diff --check` pass
 
 ## Next
-- Add exam dates and a chapters-per-day study plan
-- Consider optional class progress and offline support
+- Apply `supabase/migrations/20261216_course_exam_plans.sql` in Supabase, then preview the exam countdown and daily targets locally
+- Push and publish after the user approves the preview
 
 ## Later
 - Study next card, exam countdown, quick-log/streak, class progress view, and offline support
 
 ## Last session
-- 2026-12-16: reviewed the admin and daily study flow preview, then published it to `master` and Netlify
+- 2026-12-16: added per-course exam countdowns and private daily chapter targets on `codex/exam-planning`
