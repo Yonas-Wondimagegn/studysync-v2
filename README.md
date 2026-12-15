@@ -1,38 +1,38 @@
 # StudySync
 
-StudySync is a study tracker. Create an account, add courses and chapters, mark chapters complete, and see progress weighted by course credit hours. Signed-in students can also publish course outlines to a shared library and import them into their own accounts.
+StudySync is a shared semester course catalog with private study tracking. Classmates join the same catalog, so course and chapter edits are shared. Each student's completion status, notes, and note images remain private.
 
-## Run locally
+## Local setup
 
-Requirements: Node.js and npm.
-
-1. Clone this repository and run `npm install`.
-2. Create a new Supabase project.
-3. In the new project's Supabase SQL Editor, run [`supabase/schema.sql`](supabase/schema.sql). If your database already has the StudySync tables and policies, don't run this setup script again.
-4. To enable the shared Course Library, run [`supabase/migrations/20261216_course_library.sql`](supabase/migrations/20261216_course_library.sql) once in the SQL Editor. Existing course progress stays private; publishing shares only a copied outline.
-5. Create `.env.local` beside `package.json` with your project URL and **publishable** key:
+1. Install Node.js and npm, clone the repository, then run `npm install`.
+2. In Supabase, create a project and run [`supabase/schema.sql`](supabase/schema.sql) for a brand new database. Skip this when upgrading the existing StudySync database.
+3. For an existing StudySync database, create a **private** Storage bucket named `note-images` in Supabase → Storage. Set its file limit to 5 MB and allowed MIME types to `image/png`, `image/jpeg`, and `image/webp`.
+4. In Supabase → SQL Editor, run [`supabase/migrations/20261216_shared_semester_catalog.sql`](supabase/migrations/20261216_shared_semester_catalog.sql) once. It creates the shared catalog and private progress/notes tables, then migrates existing courses into private owner groups while preserving their chapter IDs and completion state.
+5. Create `.env.local` beside `package.json` with your Supabase project URL and **publishable** key:
 
    ```text
    VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
    VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_KEY
    ```
 
-   These values are used by the browser app. Never put a Supabase `service_role` or secret key in this file or in frontend code. `.env.local` is ignored by Git.
+   Never put a Supabase secret or `service_role` key in the browser app or GitHub. `.env.local` is ignored by Git.
 
-6. Start the development server with `npm run dev` and open the local URL it prints.
+6. Run `npm run dev` and open the local URL Vite prints. A new user can enter a class invite code or create a semester. The first existing account gets a private migrated semester; the admin invite code is displayed in the app.
 
-## Supabase setup
+## Sharing and privacy
 
-The schema enables row-level security on courses and chapters. Each row is associated with its owner, and policies restrict access to the signed-in user's rows. The chapter foreign key also ensures a chapter belongs to a course owned by the same user. The library migration lets signed-in users read published outlines; authors can manage only their own templates. Importing copies the outline into the importing student's private course and starts progress at zero. Do not disable these policies for a public deployment.
+- Share the semester invite code with classmates. Joining only adds a membership link; it does not copy course data or progress.
+- Catalog admins can add, rename, archive courses and chapters, and set a Drive folder URL. Archiving hides shared content without deleting students' notes or progress.
+- Students can open resource links and mark chapters complete. Progress rows are created only when a student marks a chapter, so a new member starts at 0%.
+- Chapter notes and uploaded images are private to their author. The `note-images` bucket must stay private; signed URLs are used to display images.
+- Google Drive controls access to the linked documents. Set the shared folders to “Anyone with the link can view” if every class member should be able to open them.
 
-Configure email confirmation and allowed redirect URLs in Supabase Authentication settings to match the domains where you host the app. Use a real email provider before inviting other people; the built-in test mail service is rate limited.
-
-## Build and deploy
+## Build and hosting
 
 - `npm run build` creates the production site in `dist/`.
-- For Netlify, set the build command to `npm run build` and publish directory to `dist`.
-- Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the hosting provider's environment variables, then redeploy after changing them.
-- Add the deployed site URL to Supabase's allowed redirect URLs and test account creation, sign-in, sign-out, and data separation with two accounts before sharing the link.
+- For Netlify, use build command `npm run build` and publish directory `dist`.
+- Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` to the host environment. Add the deployed domain to Supabase Authentication's allowed redirect URLs.
+- Test with two accounts: join using the invite code, verify catalog updates are shared, and verify progress and notes stay private.
 
 ## Stack
 

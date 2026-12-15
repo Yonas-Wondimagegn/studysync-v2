@@ -1,20 +1,22 @@
 # Progress
 
 ## Done
-- Supabase schema with per-user row-level security and login
-- Course and chapter tracking with progress weighted by credit hours
-- Loading, save, and error feedback for authentication and course actions
-- Chapter rename/delete controls, accessible progress descriptions, and responsive styling
-- Setup and deployment documentation
-- Added a Course Library view with outline previews, publish/update/unpublish actions, and one-click import
-- Imports create a student's own course and unchecked chapters; progress remains private
-- Added a Supabase migration with row-level security for published outlines and transactional publish/import functions
+- Supabase login and per-user study tracking
+- Shared semester catalog with admin and member roles; classmates join by invite code without copying course or chapter data
+- Existing private course lists migrate into a group for their current owner, preserving chapter IDs and completed chapter state
+- Separate progress rows keep each student's completion private and begin new group members at 0%
+- Private per-chapter notes support text, links, and images in a private Supabase Storage bucket
+- Course and chapter Google Drive resource links; admins can edit catalog entries and archive them without deleting progress/notes
+- Responsive styling and documented Supabase, local, and deployment setup
+- `npm run build`, `npm run lint`, and `git diff --check` pass
 
 ## Next
-- Apply the Part B patch and migration, then review invite/import, resources, and private notes with two accounts
+- Apply `supabase/migrations/20261216_shared_semester_catalog.sql` in the Supabase project after creating the private `note-images` bucket
+- Review the local app with the existing account, then test invite/join, shared catalog edits, independent progress, and private notes with a second account
+- After the user approves the preview, merge or deploy the staging branch to production
 
-## Problems
-- The Part B patch and `studysync_templates_migration.sql` were not present in the project, Downloads, or /tmp
+## Later
+- Study next card, exam countdown, quick-log/streak, class progress view, and offline support
 
 ## Last session
-- 2026-12-16: pushed the local baseline to `codex/partb-baseline-20261216`; build and lint pass
+- 2026-12-16: replaced copy-based course library with shared semester catalog, personal progress, private notes, and resources
