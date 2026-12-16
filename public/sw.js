@@ -1,8 +1,16 @@
-const CACHE_NAME = 'studysync-shell-v1'
+const CACHE_NAME = 'studysync-shell-v2'
 const APP_SHELL = ['/', '/manifest.json', '/icon-192.png', '/icon-512.png', '/apple-touch-icon.png']
 
+async function precache() {
+  const cache = await caches.open(CACHE_NAME)
+  await cache.addAll(APP_SHELL)
+  const html = await (await cache.match('/')).text()
+  const assets = [...new Set(html.match(/\/assets\/[^"']+/g) || [])]
+  await cache.addAll(assets)
+}
+
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)))
+  event.waitUntil(precache())
   self.skipWaiting()
 })
 
@@ -20,16 +28,21 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate') {
     event.respondWith(fetch(request).then((response) => {
-      const copy = response.clone()
-      void caches.open(CACHE_NAME).then((cache) => cache.put('/', copy))
+      if (response.ok) {
+        const copy = response.clone()
+        void caches.open(CACHE_NAME).then((cache) => cache.put('/', copy))
+      }
       return response
     }).catch(async () => (await caches.match('/')) || Response.error()))
     return
   }
 
   if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(caches.match(request).then((cached) => cached || fetch(request).then((response) => {
-      if (response.ok) void caches.open(CACHE_NAME).then((cache) => cache.put(request, response.clone()))
+    event.respondWith(caches.match(request, { ignoreVary: true }).then((cached) => cached || fetch(request).then((response) => {
+      if (response.ok) {
+        const copy = response.clone()
+        void caches.open(CACHE_NAME).then((cache) => cache.put(request, copy))
+      }
       return response
     })))
   }
